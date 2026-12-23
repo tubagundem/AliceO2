@@ -45,6 +45,8 @@ class GPUdEdx
   GPUd() float GetSortTruncMean(GPUCA_PAR_DEDX_STORAGE_TYPE_A* array, int32_t count, int32_t trunclow, int32_t trunchigh);
   GPUd() void checkSubThresh(int32_t roc);
 
+  static GPUglobalconstexpr() float SUBTHRESH_MIN_UNSET = 1e10f; // Reset value of mSubThreshMinTot/Max: no cluster filled in the current ROC yet
+
   GPUCA_PAR_DEDX_STORAGE_TYPE_A mChargeTot[MAX_NCL]; // No need for default, just some memory
   GPUCA_PAR_DEDX_STORAGE_TYPE_A mChargeMax[MAX_NCL]; // No need for default, just some memory
   float mSubThreshMinTot = 0.f;
@@ -59,7 +61,9 @@ class GPUdEdx
 GPUdi() void GPUdEdx::checkSubThresh(int32_t roc)
 {
   if (roc != mLastROC) {
-    if (mNSubThresh && mCount + mNSubThresh <= MAX_NCL) {
+    // Flush the pending sub-threshold rows of the ROC we leave with that ROC's minimum charge.
+    // Drop them if no cluster of that ROC was filled (minimum still unset, would store 1e10 / inf in half precision).
+    if (mNSubThresh && mSubThreshMinTot < SUBTHRESH_MIN_UNSET && mCount + mNSubThresh <= MAX_NCL) {
       for (int32_t i = 0; i < mNSubThresh; i++) {
         mChargeTot[mCount] = (GPUCA_PAR_DEDX_STORAGE_TYPE_A)mSubThreshMinTot;
         mChargeMax[mCount++] = (GPUCA_PAR_DEDX_STORAGE_TYPE_A)mSubThreshMinMax;
@@ -68,8 +72,8 @@ GPUdi() void GPUdEdx::checkSubThresh(int32_t roc)
       mNClsROCSubThresh[mLastROC] += mNSubThresh;
     }
     mNSubThresh = 0;
-    mSubThreshMinTot = 1e10f;
-    mSubThreshMinMax = 1e10f;
+    mSubThreshMinTot = SUBTHRESH_MIN_UNSET;
+    mSubThreshMinMax = SUBTHRESH_MIN_UNSET;
   }
 
   mLastROC = roc;
