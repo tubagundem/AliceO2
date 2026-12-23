@@ -16,6 +16,8 @@
 #ifndef ALICEO2_TPC_DigitGlobalPad_H_
 #define ALICEO2_TPC_DigitGlobalPad_H_
 
+#include <cstdlib>
+#include <string>
 #include <map>
 #include <vector>
 #include <fmt/format.h>
@@ -98,7 +100,8 @@ class DigitGlobalPad
                            GlobalPadNumber globalPad,
                            o2::dataformats::LabelContainer<std::pair<MCCompLabel, int>, false>& labelContainer,
                            SAMPAProcessing& sampaProcessing, std::vector<std::pair<MCCompLabel, int>>& labelCollector,
-                           float commonMode = 0.f, const PrevDigitInfo& prevDigit = PrevDigitInfo(), Streamer* debugStream = nullptr, const CalDet<bool>* deadMap = nullptr);
+                           float commonMode = 0.f, const PrevDigitInfo& prevDigit = PrevDigitInfo(), Streamer* debugStream = nullptr, const CalDet<bool>* deadMap = nullptr,
+                           float commonModeInduced = 0.f);
 
  private:
   /// Compare two MC labels regarding trackID, eventID and sourceID
@@ -212,7 +215,8 @@ inline void DigitGlobalPad::fillOutputContainer(std::vector<Digit>& output,
                                                 GlobalPadNumber globalPad,
                                                 o2::dataformats::LabelContainer<std::pair<MCCompLabel, int>, false>& labels,
                                                 SAMPAProcessing& sampaProcessing, std::vector<std::pair<MCCompLabel, int>>& labelCollector,
-                                                float commonMode, const PrevDigitInfo& prevDigit, Streamer* debugStream, const CalDet<bool>* deadMap)
+                                                float commonMode, const PrevDigitInfo& prevDigit, Streamer* debugStream, const CalDet<bool>* deadMap,
+                                                float commonModeInduced)
 {
   const Mapper& mapper = Mapper::instance();
   const PadPos pad = mapper.padPos(globalPad);
@@ -224,10 +228,22 @@ inline void DigitGlobalPad::fillOutputContainer(std::vector<Digit>& output,
   const float mADC = sampaProcessing.makeSignal<MODE>(mChargePad, cru.sector(), globalPad, commonMode, pedestal, noise, prevDigit.tot);
   const bool isDead = (deadMap == nullptr) ? false : deadMap->getValue(cru.sector(), globalPad);
 
-  if (debugStream && Streamer::checkStream(o2::utils::StreamFlags::streamDigits)) {
+  // LOCAL DEBUG (CM validation): with doNoiseEmptyPads every pad and time bin comes here, stream only pads with charge or in the
+  // saturation tail (otherwise ~2e9 rows per TF), unless O2_TPC_CMDEBUG_ALLPADS=1: then every processed pad (with doNoiseEmptyPads
+  // all pads, the uncorrected baseline of the empty pads as in data without CM correction and zero suppression; digitize few sectors)
+  static const bool streamAllPads = [] { const char* e = std::getenv("O2_TPC_CMDEBUG_ALLPADS"); return e && std::string(e) == "1"; }();
+  if (debugStream && Streamer::checkStream(o2::utils::StreamFlags::streamDigits) && (streamAllPads || mChargePad != 0.f || prevDigit.tot > 0)) {
     int sector = cru.sector();
     float adc = mADC;
     PrevDigitInfo prevDigitTmp = prevDigit;
+    // LOCAL DEBUG (CM validation): every term of SAMPAProcessing::makeSignal, so that the digit can be rebuilt without the
+    // ADC clipping, without the saturation tail and without the common mode
+    float cmInd = commonModeInduced;                                               // CM of the GEM stack before the per-pad saturation
+    float ped = pedestal;                                                          // pad pedestal (also the per-pad CM saturation value)
+    float noiseTmp = noise;                                                        // noise drawn for this digit
+    float pedCRU = sampaProcessing.getPedestalCRU(sector, globalPad);              // pedestal subtracted in DigiMode 1-3
+    float satTail = (prevDigit.tot > 0) ? 80.f : 0.f;                              // saturation tail offset, as in makeSignal
+    float adcNoClip = mChargePad - commonMode + noiseTmp + ped + satTail - pedCRU; // SubtractPedestal digit without the 1023 clipping
     // debugStream->getStreamer() << debugStream->getUniqueTreeName("digit").data()
     debugStream->getStreamer() << "digit"
                                << "sector=" << sector
@@ -237,6 +253,12 @@ inline void DigitGlobalPad::fillOutputContainer(std::vector<Digit>& output,
                                << "adc=" << adc
                                << "prevDig=" << prevDigitTmp
                                << "cm=" << commonMode
+                               << "cmInd=" << cmInd
+                               << "pedestal=" << ped
+                               << "noise=" << noiseTmp
+                               << "pedestalCRU=" << pedCRU
+                               << "satTail=" << satTail
+                               << "adcNoClip=" << adcNoClip
                                << "isDead=" << isDead
                                << "\n";
   }

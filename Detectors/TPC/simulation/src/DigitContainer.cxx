@@ -131,6 +131,11 @@ void DigitContainer::fillOutputContainer(std::vector<Digit>& output,
       delete popped;
     }
   }
+
+  // LOCAL DEBUG (not for the PR): close the digit debug streamer after the final flush, the DPL device never destroys it
+  if (finalFlush && debugStream) {
+    mStreamer.flush();
+  }
 }
 
 void DigitContainer::updateCalibrations()

@@ -137,6 +137,10 @@ inline void DigitTime::fillOutputContainer(std::vector<Digit>& output, dataforma
   const auto& mapper = Mapper::instance();
   const auto& eleParam = ParameterElectronics::Instance();
 
+  // LOCAL DEBUG (CM validation): charge sum and number of pads with charge per GEM stack, for the "commonMode" debug tree
+  std::array<double, GEMSTACKSPERSECTOR> sumChargeDebug{};
+  std::array<int, GEMSTACKSPERSECTOR> nPadsChargeDebug{};
+
   // at this point we only have the pure signals from tracks
   // loop over all pads to calculated ion tail, common mode and ToT for saturated signals
   for (size_t iPad = 0; iPad < mGlobalPads.size(); ++iPad) {
@@ -151,6 +155,10 @@ inline void DigitTime::fillOutputContainer(std::vector<Digit>& output, dataforma
     const CRU cru = mapper.getCRU(sector, iPad);
     const float cmKValue = (padParams[2]) ? padParams[2]->getValue(sector.getSector(), iPad) : 1.f;
     mCommonMode[cru.gemStack()] += digit.getChargePad() * eleParam.commonModeCoupling * cmKValue; // TODO: Add stack-by-stack variation?
+    if (digit.getChargePad() != 0.f) {
+      sumChargeDebug[cru.gemStack()] += digit.getChargePad();
+      ++nPadsChargeDebug[cru.gemStack()];
+    }
   }
 
   // the common mode is induced on all pads of the GEM stack, but the baseline of a pad can at most drop to 0 ADC,
@@ -171,7 +179,7 @@ inline void DigitTime::fillOutputContainer(std::vector<Digit>& output, dataforma
       if (prevTime) {
         prevDigit = (*prevTime)[iPad];
       }
-      digit.fillOutputContainer<MODE>(output, mcTruth, cru, timeBin, iPad, mLabels, sampaProcessing, labelCollector, commonMode, prevDigit, debugStream, deadMap);
+      digit.fillOutputContainer<MODE>(output, mcTruth, cru, timeBin, iPad, mLabels, sampaProcessing, labelCollector, commonMode, prevDigit, debugStream, deadMap, getCommonMode(cru));
     }
   }
 
@@ -180,6 +188,30 @@ inline void DigitTime::fillOutputContainer(std::vector<Digit>& output, dataforma
     const float cm = pedestals ? static_cast<float>(commonModeSeen[i] / mapper.getNumberOfPads(GEMstack(i))) : getCommonMode(GEMstack(i));
     if (cm > 0.) {
       commonModeOutput.push_back({cm, timeBin, static_cast<unsigned char>(i)});
+    }
+
+    // LOCAL DEBUG (CM validation): one row per GEM stack and time bin with charge, written whether or not cm > 0
+    if (debugStream && Streamer::checkStream(o2::utils::StreamFlags::streamDigits) && nPadsChargeDebug[i] > 0) {
+      int sec = sector.getSector();
+      int stack = i;
+      unsigned int tb = timeBin;
+      double sumQ = sumChargeDebug[i];                 // sum of the pad charges (before CM, noise, pedestal, clipping)
+      int nPadsCharge = nPadsChargeDebug[i];           // pads with charge
+      int nPads = mapper.getNumberOfPads(GEMstack(i)); // all pads of the stack
+      float cmInd = getCommonMode(GEMstack(i));        // induced CM, without the per-pad saturation
+      float cmOut = cm;                                // CM output (with the per-pad saturation if enabled)
+      bool written = cm > 0.;                          // entry pushed to the CM output
+      debugStream->getStreamer() << "commonMode"
+                                 << "sector=" << sec
+                                 << "stack=" << stack
+                                 << "timeBin=" << tb
+                                 << "sumQ=" << sumQ
+                                 << "nPadsCharge=" << nPadsCharge
+                                 << "nPads=" << nPads
+                                 << "cmInd=" << cmInd
+                                 << "cmOut=" << cmOut
+                                 << "written=" << written
+                                 << "\n";
     }
   }
 }
